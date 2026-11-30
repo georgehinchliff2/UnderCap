@@ -139,6 +139,10 @@ end
 local function quantityLimit()
     return readQuantity(units, math.huge)
 end
+local settingsItem
+local function saveSetting(name, value)
+    if settingsItem then UnderCapItemSettings[settingsItem][name] = value end
+end
 local queuedPost
 local misses = 0
 local function clearMisses()
@@ -171,10 +175,11 @@ end
 reset()
 units:SetScript("OnTextChanged",function()
     clearMisses()
-    if quantityLimit() then UnderCapMaxUnits = units:GetText() end
+    saveSetting("maxUnits", units:GetText())
     if job and job.commodity and job.state ~= "purchase" then reset("Quantity changed. Click Scan.") end
 end)
 bulk:SetScript("OnClick",function()
+    saveSetting("bulk", not not bulk:GetChecked())
     clearMisses()
     if job and job.state ~= "purchase" then reset("Batch setting changed. Click Scan.") end
 end)
@@ -218,7 +223,7 @@ local function minimumQuantity()
 end
 minUnits:SetScript("OnTextChanged", function()
     clearMisses()
-    if minimumQuantity() then UnderCapMinUnits = minUnits:GetText() end
+    saveSetting("minUnits", minUnits:GetText())
     if job and job.state ~= "purchase" then reset("Minimum changed. Click Scan.") end
 end)
 local missLabel = label("GameFontNormalSmall", 14, -500, "Post 1 after missed scans")
@@ -232,9 +237,7 @@ missField:SetScript("OnEnterPressed", missField.ClearFocus)
 missField:SetScript("OnEscapePressed", missField.ClearFocus)
 missField:SetScript("OnTextChanged", function()
     clearMisses()
-    if missField:GetText() == "" or readQuantity(missField) then
-        UnderCapPostAfterMisses = missField:GetText()
-    end
+    saveSetting("postAfter", missField:GetText())
 end)
 local sellShown, sellGUID, posting
 local function sellSelection()
@@ -261,9 +264,30 @@ local function same(a,b)
     return a and b and a.itemID == b.itemID and a.itemLevel == b.itemLevel and
         a.itemSuffix == b.itemSuffix and a.battlePetSpeciesID == b.battlePetSpeciesID
 end
+local function selectSettings(id)
+    if id == settingsItem then return end
+    settingsItem = nil
+    UnderCapItemSettings = UnderCapItemSettings or {}
+    local values = id and UnderCapItemSettings[id]
+    if not values then
+        values = {maxUnits=UnderCapMaxUnits or "", minUnits=UnderCapMinUnits or "",
+            postAfter=UnderCapPostAfterMisses or ""}
+        if id then UnderCapItemSettings[id] = values end
+    end
+    price:SetText(values.price or "")
+    sellPrice:SetText(values.sellPrice or "")
+    units:SetText(values.maxUnits or "")
+    minUnits:SetText(values.minUnits or "")
+    missField:SetText(values.postAfter or "")
+    bulk:SetChecked(values.bulk ~= false)
+    clearMisses()
+    settingsItem = id
+end
 local buyPostKey, pendingWarning
 local function updateSell(sell, loc, key)
     if sell then key = nil end
+    local sellID = loc and C_Item.GetItemID(loc)
+    selectSettings(key and key.itemID or sellID)
     local visible = sell ~= nil or key ~= nil
     missLabel:SetShown(key ~= nil)
     missField:SetShown(key ~= nil)
@@ -278,17 +302,15 @@ local function updateSell(sell, loc, key)
         clearMisses()
         pendingWarning = nil
         post:SetText(key and "Post 1" or "Post")
-        sellPrice:SetText("")
         sellHint:SetText(key and "List one matching bag item for the shortest duration." or "")
     end
     if key then sellGUID = nil; return end
     local guid = loc and C_Item.GetItemGUID(loc)
     if guid ~= sellGUID or (visible and not guid and not posting and sellHint:GetText()=="") then
         sellGUID = guid
-        sellPrice:SetText("")
         if not posting then sellHint:SetText(guid and "Set quantity and duration in the Sell tab." or "Select an item from your bags in the Sell tab.") end
     end
-    return loc and C_Item.GetItemID(loc)
+    return sellID
 end
 local function postFromBags(key, commodity, amount, automatic)
     if not same(key,buyPostKey) then return sellHint:SetText("Selection changed. Enter the price again.") end
@@ -334,6 +356,7 @@ local function postFromBags(key, commodity, amount, automatic)
     end
 end
 sellPrice:SetScript("OnTextChanged",function()
+    saveSetting("sellPrice", sellPrice:GetText())
     clearMisses()
     pendingWarning = nil
     if buyPostKey then post:SetText("Post 1") end
@@ -345,6 +368,7 @@ post:SetScript("OnClick",function()
     local sell,loc = sellSelection()
     local key,commodity = selected()
     if not sell and key then
+        selectSettings(key.itemID)
         local amount = parse(sellPrice:GetText())
         if not amount or (not AH.SupportsCopperValues() and amount%100 ~= 0) then
             return sellHint:SetText("Enter a valid listing price, such as 2g 50s.")
@@ -568,6 +592,7 @@ end
 local function startScan(forceRefresh)
     if queuedPost then return status:SetText("Waiting to list one item.") end
     local key,commodity = selected()
+    if key then selectSettings(key.itemID) end
     local cap = parse(price:GetText())
     if not key then return reset("Open an item's listings in Blizzard's Buy tab first.") end
     if not cap then return reset("Include the currency, for example 1g 25s or 40c.") end
@@ -658,16 +683,17 @@ action:SetScript("OnClick",function()
     end
 end)
 price:SetScript("OnTextChanged",function()
+    saveSetting("price", price:GetText())
     clearMisses()
     fromInput:SetText(resaleLine("At entered price", parse(price:GetText())))
     if job and job.state ~= "purchase" then reset() end
 end)
 panel:SetScript("OnUpdate",function()
-    local j = job
     local key,commodity = selected()
     local id = key and key.itemID
     local sell,loc = sellSelection()
     local sellID = updateSell(sell,loc,key)
+    local j = job
     if queuedPost and not queuedPost.click and same(key,queuedPost.key) and not j and not posting and not pendingPurchase
         and AH.IsThrottledMessageSystemReady() then
         local request = queuedPost
@@ -785,9 +811,7 @@ panel:SetScript("OnEvent",function(_,event,arg,total)
         end
     end
     if event == "ADDON_LOADED" and arg == "UnderCap" then
-        if type(UnderCapPostAfterMisses) == "string" then missField:SetText(UnderCapPostAfterMisses) end
-        if type(UnderCapMinUnits) == "string" then minUnits:SetText(UnderCapMinUnits) end
-        if type(UnderCapMaxUnits) == "string" then units:SetText(UnderCapMaxUnits) end
+        UnderCapItemSettings = UnderCapItemSettings or {}
         panel:UnregisterEvent("ADDON_LOADED")
         return
     end
@@ -795,15 +819,17 @@ panel:SetScript("OnEvent",function(_,event,arg,total)
         clearMisses()
         visitTotals = {}
         local key = selected()
+        local sell,loc = sellSelection()
+        updateSell(sell,loc,key)
         displayAverage(key and key.itemID)
         reset()
         panel:Show()
         return
     end
     if event == "AUCTION_HOUSE_CLOSED" then
+        selectSettings(nil)
         posting, sellGUID, buyPostKey, pendingWarning = nil,nil,nil,nil
         post:SetText("Post")
-        sellPrice:SetText("")
         if pendingPurchase and pendingPurchase.commodity then pendingPurchase = nil end
         reset()
         panel:Hide()
