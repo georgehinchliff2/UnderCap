@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: UnderCap
 ## Notes: Scan the selected auction item and buy below a unit price ceiling.
-## Version: 2.8.8
+## Version: 2.8.9
 ## SavedVariablesPerCharacter: UnderCapPostAfterMisses, UnderCapItemSettings, UnderCapMaxUnits, UnderCapMinUnits, UnderCapPurchaseTotals, UnderCapErrors, UnderCapQuoteHistory
 UnderCap.lua
